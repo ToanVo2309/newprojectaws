@@ -1,85 +1,102 @@
 # AI Resume Matching & Interview Preparation Platform
 
-Local-first MVP cho nền tảng phân tích mức độ phù hợp giữa CV và Job Description, tính matching score, matched/missing skills, gợi ý cải thiện CV và tạo câu hỏi phỏng vấn.
+Local-first MVP for analyzing how well a CV matches a Job Description. The app calculates matching score, matched and missing skills, CV quality signals, improvement suggestions, and interview questions.
 
-## 1. Tech stack
+## Tech Stack
 
-- Backend: FastAPI Python
+- Backend: FastAPI, SQLAlchemy, Alembic, JWT auth
+- Worker: Celery background worker with Redis broker
 - Database: PostgreSQL
-- ORM: SQLAlchemy
-- Migration: Alembic
-- Auth: JWT tự build + refresh token lưu hash trong DB
-- Password hashing: passlib/bcrypt
-- Queue: Celery + Redis
-- Worker: Python Celery worker
-- Storage: Local storage, có interface để thay MinIO/S3 sau
-- AI: MockAIService trước, có placeholder OllamaAIService
-- Frontend: React + Vite + TypeScript
-- Reverse proxy: Nginx
-- Local deploy: Docker Compose
+- Storage: Local uploads, with room to replace by S3/MinIO
+- AI: Mock provider by default, optional Ollama provider
+- Frontend: React, Vite, TypeScript
+- Proxy: Nginx
+- Local runtime: Docker Compose
 
-## 2. Chạy local bằng VSCode
+## Folder Structure
 
-Mở folder này bằng VSCode, sau đó chạy trong Terminal:
+```text
+Resume-Matching-AWS/
+├── backend/              # Source Backend
+├── worker/               # Source Worker
+├── frontend/             # Source Frontend
+├── docs/                 # Documents
+│   ├── API_SPEC.md
+│   ├── AWS_MIGRATION_PLAN.md
+│   └── screenshots/
+├── README.md             # Project introduction
+├── .gitignore
+├── .env.example
+├── LICENSE
+└── docker-compose.yml
+```
+
+## Run Locally
 
 ```bash
 cp .env.example .env
 docker compose up --build
 ```
 
-Mở trình duyệt:
+Open:
 
 - Frontend: http://localhost:8080
 - Swagger API Docs: http://localhost:8080/docs
 - Health: http://localhost:8080/api/health
 - Ready: http://localhost:8080/api/ready
 
-## 3. Flow test nhanh
+## Use Real AI Feedback
 
-1. Register
-2. Login
-3. Create Job
-4. Upload CV PDF/DOCX
-5. Upload JD PDF/DOCX
-6. Enqueue Job
-7. Check Status đến khi `completed`
-8. Get Result
-
-## 4. Tạo admin user local
-
-Sau khi container đang chạy:
-
-```bash
-docker compose exec backend-api python -m app.scripts.create_admin
-```
-
-Email/password lấy từ `.env`:
+By default the project uses `AI_PROVIDER=mock`, which returns rule-based demo feedback. To generate real CV/JD feedback through an AI API, update `.env`:
 
 ```env
-ADMIN_EMAIL=admin@example.com
-ADMIN_PASSWORD=AdminPassword123
+AI_PROVIDER=gemini
+GEMINI_API_KEY=your_api_key_here
+GEMINI_MODEL=gemini-1.5-flash
 ```
 
-## 5. Lệnh thường dùng
+Then rebuild the services:
 
 ```bash
-# Chạy toàn bộ
+docker compose down
 docker compose up --build
-
-# Xem log backend
-docker compose logs -f backend-api
-
-# Xem log worker
-docker compose logs -f worker
-
-# Reset toàn bộ DB local
-docker compose down -v
-
-# Chạy migration thủ công
-docker compose exec backend-api alembic upgrade head
 ```
 
-## 6. API chính
+The worker sends the extracted CV text, extracted JD text, and matching metrics to the AI provider. The API response is used for summary, strengths, weaknesses, risk flags, recruiter recommendations, candidate improvement suggestions, and interview questions.
+
+## Quick Test Flow
+
+1. Register or login.
+2. Create a job.
+3. Upload CV PDF/DOCX.
+4. Upload JD PDF/DOCX.
+5. Enqueue the job.
+6. Wait until status is `completed`.
+7. Open the result report.
+
+## Useful Commands
+
+```bash
+# Start all services
+docker compose up --build
+
+# Backend logs
+docker compose logs -f backend
+
+# Worker logs
+docker compose logs -f worker
+
+# Reset local database volumes
+docker compose down -v
+
+# Run migrations manually
+docker compose exec backend alembic upgrade head
+
+# Create local admin user
+docker compose exec backend python -m app.scripts.create_admin
+```
+
+## Main API Groups
 
 Auth:
 
@@ -89,7 +106,7 @@ Auth:
 - `POST /api/auth/logout`
 - `GET /api/me`
 
-Upload:
+Uploads:
 
 - `POST /api/uploads`
 - `GET /api/uploads/{file_id}`
@@ -110,58 +127,6 @@ Admin:
 - `GET /api/admin/jobs/{job_id}/events`
 - `GET /api/admin/users`
 
-## 7. Cấu trúc project
+## AWS Migration Later
 
-```text
-ai-resume-platform/
-├── backend-api/
-│   ├── app/
-│   │   ├── api/
-│   │   ├── ai/
-│   │   ├── auth/
-│   │   ├── core/
-│   │   ├── database/
-│   │   ├── matching/
-│   │   ├── models/
-│   │   ├── queue/
-│   │   ├── repositories/
-│   │   ├── schemas/
-│   │   ├── scripts/
-│   │   ├── services/
-│   │   ├── storage/
-│   │   ├── utils/
-│   │   └── worker/
-│   ├── alembic/
-│   ├── tests/
-│   ├── Dockerfile
-│   └── requirements.txt
-├── frontend/
-├── nginx/
-├── uploads/
-├── docker-compose.yml
-├── .env.example
-└── README.md
-```
-
-## 8. Nguyên tắc bảo mật
-
-- Không commit `.env`
-- Không commit file upload thật
-- Không log password/JWT/refresh token
-- Không log nội dung CV/JD
-- Không cho user xem job/file/result của user khác
-
-## 9. AWS migration sau khi local final
-
-Không triển khai AWS ở giai đoạn đầu. Khi local đã ổn:
-
-- PostgreSQL Docker → Amazon RDS PostgreSQL
-- Local Storage/MinIO → Amazon S3
-- Celery/Redis → Amazon SQS hoặc Redis managed
-- MockAI/Ollama → Bedrock/OpenAI
-- Nginx local → ALB + CloudFront
-- `.env` → Secrets Manager/Parameter Store
-- Docker Compose → EC2 hoặc ECS
-- Docker logs → CloudWatch
-
-Chi tiết xem `docs/AWS_MIGRATION_PLAN.md`.
+Keep the local MVP stable first. Later migration targets are RDS PostgreSQL, S3, SQS or managed Redis, ECS/EC2, CloudFront, ALB, Secrets Manager, and CloudWatch. See `docs/AWS_MIGRATION_PLAN.md`.
